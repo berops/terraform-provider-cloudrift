@@ -15,6 +15,7 @@
 //   - Convert 3.1.0 nullable types ["type", "null"] → 3.0.x "nullable": true
 //   - Convert oneOf with {"type":"null"} → 3.0.x nullable
 //   - Fix response codes 201 → 200 (API actually returns 200)
+//   - Declare the missing preset_id path parameter on /instance-presets/{preset_id}
 //
 // The generated file is mostly used for its types. A custom client has been created
 // for interaction with the CloudRift API that leverages the generated types.

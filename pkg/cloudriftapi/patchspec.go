@@ -10,6 +10,7 @@
 //   - Convert 3.1.0 nullable types ["type", "null"] to 3.0.x "nullable": true
 //   - Convert oneOf with {"type":"null"} entries to 3.0.x nullable
 //   - Fix response codes 201 → 200 (API actually returns 200)
+//   - Declare the missing preset_id path parameter on /instance-presets/{preset_id}
 //
 // Usage: go run patchspec.go
 package main
@@ -44,6 +45,9 @@ func main() {
 
 	// Fix instructions_template: spec says array of int32, API returns a base64 string.
 	fixInstructionsTemplate(spec)
+
+	// Declare the preset_id path parameter the spec forgets.
+	fixInstancePresetParam(spec)
 
 	out, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
@@ -158,6 +162,20 @@ func fixInstructionsTemplate(spec map[string]any) {
 		delete(it, "format")
 		delete(it, "minimum")
 	}
+}
+
+// fixInstancePresetParam declares the path parameter that the spec omits on
+// /instance-presets/{preset_id}, which oapi-codegen rejects.
+func fixInstancePresetParam(spec map[string]any) {
+	paths, _ := spec["paths"].(map[string]any)
+	item, ok := paths["/api/v1/instance-presets/{preset_id}"].(map[string]any)
+	if !ok {
+		return
+	}
+	item["parameters"] = []any{map[string]any{
+		"name": "preset_id", "in": "path", "required": true,
+		"schema": map[string]any{"type": "string"},
+	}}
 }
 
 // fixResponseCodes changes 201 → 200 for endpoints that actually return 200.
