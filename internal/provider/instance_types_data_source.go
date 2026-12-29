@@ -92,7 +92,7 @@ func (d *instanceTypesSource) Schema(_ context.Context, _ datasource.SchemaReque
 										Computed:            true,
 									},
 									"logical_cpu_count": schema.Int64Attribute{
-										MarkdownDescription: "Logical CPU count (cpu_count * 2)",
+										MarkdownDescription: "Logical CPU count, equal to cpu_count",
 										Computed:            true,
 									},
 									"gpu_count": schema.Int64Attribute{
@@ -224,9 +224,11 @@ func (d *instanceTypesSource) Read(ctx context.Context, req datasource.ReadReque
 func variantModel(t cloudriftapi.InstanceType, v cloudriftapi.InstanceVariantDefinition) (instanceTypeVariantModel, error) {
 	n := instanceTypeVariantModel{
 		// Renting takes "type.variant"; the API reports only the variant part.
-		Name:            types.StringValue(t.Name + "." + v.Name),
-		CpuCount:        types.Int64Value(int64(v.CpuCount)),
-		LogicalCpuCount: types.Int64Value(int64(v.CpuCount) * 2),
+		Name:     types.StringValue(t.Name + "." + v.Name),
+		CpuCount: types.Int64Value(int64(v.CpuCount)),
+		// Gone from the API, which reported it equal to cpu_count.
+		LogicalCpuCount: types.Int64Value(int64(v.CpuCount)),
+		GpuCount:        types.Int64Value(0),
 		Vram:            types.Int64Value(0),
 		CostPerHour:     types.Float64Value(float64(t.CostPerHour) * float64(v.PriceFraction.Numerator) / float64(v.PriceFraction.Denominator)),
 	}
