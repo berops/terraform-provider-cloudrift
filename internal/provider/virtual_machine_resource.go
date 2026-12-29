@@ -274,7 +274,7 @@ func (r *virtualMachineResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 
-	var matched *cloudriftapi.SshKey
+	var matched *cloudriftapi.SshKeyV045
 	for _, k := range keys {
 		if k.Id == plan.SSHKeyID.ValueString() {
 			matched = &k

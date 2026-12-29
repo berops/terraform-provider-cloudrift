@@ -253,16 +253,25 @@ func Test_VirtualMachineResource_Name(t *testing.T) {
 	keyName := "anotheruser-key"
 	publicKey := "ssh-rsa AAAA anotheruser"
 	vmName := "mycluster-a3f2-pool1-01"
-	var capturedName string
+	var capturedName, capturedNetwork string
+	var capturedSites []string
 
 	server := newVMTestServer(keyName, publicKey, func(req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		var parsed struct {
 			Data struct {
-				Name *string `json:"name"`
+				Name     *string `json:"name"`
+				Network  string  `json:"network"`
+				Selector struct {
+					ByInstanceTypeAndLocation struct {
+						Sites []string `json:"sites"`
+					} `json:"ByInstanceTypeAndLocation"`
+				} `json:"selector"`
 			} `json:"data"`
 		}
 		_ = json.Unmarshal(body, &parsed)
+		capturedNetwork = parsed.Data.Network
+		capturedSites = parsed.Data.Selector.ByInstanceTypeAndLocation.Sites
 		if parsed.Data.Name != nil {
 			capturedName = *parsed.Data.Name
 		}
@@ -289,6 +298,12 @@ func Test_VirtualMachineResource_Name(t *testing.T) {
 				Check: resource.TestCheckFunc(func(s *terraform.State) error {
 					if capturedName != vmName {
 						return fmt.Errorf("expected name %q in rent request, got %q", vmName, capturedName)
+					}
+					if capturedNetwork != "Auto" {
+						return fmt.Errorf("expected network \"Auto\" in rent request, got %q", capturedNetwork)
+					}
+					if len(capturedSites) != 1 || capturedSites[0] != "us-east-nc-nr-1" {
+						return fmt.Errorf("expected the datacenter as the only site in rent request, got %q", capturedSites)
 					}
 					return nil
 				}),

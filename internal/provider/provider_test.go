@@ -96,21 +96,42 @@ func defaultHttpTestServer(handlers map[string]func(w http.ResponseWriter, req *
 						"instance_types": [
 							{
 								"name": "test",
+								"cost_per_hour": 85,
+								"providers": ["provider"],
 								"variants": [
-								{
-								 "name": "test-variant",
-								 "cpu_count": 10,
-								 "logical_cpu_count": 20,
-								 "gpu_count": 1,
-								 "disk": 1099511627776,
-								 "dram": 68719476736,
-								 "vram": 25769803776,
-								 "cost_per_hour": 0.85,
-								 "available_nodes": 5,
-								 "available_nodes_per_dc": {"dc-1": 3, "dc-2": 2},
-								 "nodes_per_dc": {"dc-1": 2, "dc-2": 1},
-								 "ip_availability_per_dc": {"dc-1": {"public_ips": true}, "dc-2": {"public_ips": false}}
-								}
+									{
+										"name": "1",
+										"cpu_count": 10,
+										"disk": "1TiB",
+										"dram": "64GiB",
+										"gpu": {"Whole": {"count": 1, "vram": "24GiB"}},
+										"price_fraction": {"numerator": 1, "denominator": 1}
+									},
+									{
+										"name": "mig",
+										"cpu_count": 2,
+										"disk": "100GiB",
+										"dram": "1536MiB",
+										"gpu": {"MigSlice": {"profile": "1g.10gb", "vram": "10GiB"}},
+										"price_fraction": {"numerator": 1, "denominator": 2}
+									},
+									{
+										"name": "cpu",
+										"cpu_count": 2,
+										"disk": "100GiB",
+										"dram": "4GiB",
+										"price_fraction": {"numerator": 1, "denominator": 4}
+									}
+								],
+								"availability": [
+									{
+										"site": "dc-1", "provider": "provider", "public_ips": true, "volume_types": [],
+										"variants": [{"name": "1", "nodes": 2, "available_nodes": 1}]
+									},
+									{
+										"site": "dc-2", "provider": "provider", "public_ips": false, "volume_types": [],
+										"variants": [{"name": "1", "nodes": 1, "available_nodes": 1}, {"name": "mig", "nodes": 1, "available_nodes": 0}]
+									}
 								]
 							}
 						]
