@@ -92,7 +92,7 @@ func (d *instanceTypesSource) Schema(_ context.Context, _ datasource.SchemaReque
 										Computed:            true,
 									},
 									"logical_cpu_count": schema.Int64Attribute{
-										MarkdownDescription: "Logical CPU count (cpu_count * 2)",
+										MarkdownDescription: "Logical CPU count, equal to cpu_count",
 										Computed:            true,
 									},
 									"gpu_count": schema.Int64Attribute{
@@ -198,31 +198,13 @@ func (d *instanceTypesSource) Read(ctx context.Context, req datasource.ReadReque
 		}
 
 		for _, v := range t.Variants {
-			n := instanceTypeVariantModel{
-				Name:            types.StringValue(v.Name),
-				CpuCount:        types.Int64Value(int64(v.CpuCount)),
-				LogicalCpuCount: types.Int64Value(int64(v.LogicalCpuCount)),
-				Disk:            types.Int64Value(v.Disk),
-				DRAM:            types.Int64Value(v.Dram),
-				Vram:            types.Int64Value(v.Vram),
-				CostPerHour:     types.Float64Value(v.CostPerHour),
-				MigProfile:      types.StringNull(),
-			}
-			if v.GpuCount != nil {
-				n.GpuCount = types.Int64Value(int64(*v.GpuCount))
-			}
-			if v.MigProfile != nil {
-				n.MigProfile = types.StringValue(*v.MigProfile)
-			}
-			for dcName, nodeCount := range v.NodesPerDc {
-				dc := instanceTypeVariantDatacenterModel{
-					Name:  types.StringValue(dcName),
-					Count: types.Int64Value(int64(nodeCount)),
-				}
-				if ipAvail, ok := v.IpAvailabilityPerDc[dcName]; ok {
-					dc.PublicIps = types.BoolValue(ipAvail.PublicIps)
-				}
-				n.Datacenters = append(n.Datacenters, dc)
+			n, err := variantModel(t, v)
+			if err != nil {
+				resp.Diagnostics.AddError(
+					"Error reading CloudRift Instance Types",
+					"Could not read variant "+v.Name+" of Instance Type "+t.Name+": "+err.Error(),
+				)
+				return
 			}
 			i.Variants = append(i.Variants, n)
 		}
@@ -235,4 +217,78 @@ func (d *instanceTypesSource) Read(ctx context.Context, req datasource.ReadReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
+}
+
+// variantModel flattens a variant and its per-site availability into the
+// provider schema, which predates API v070 and reports sizes in bytes.
+func variantModel(t cloudriftapi.InstanceType, v cloudriftapi.InstanceVariantDefinition) (instanceTypeVariantModel, error) {
+	n := instanceTypeVariantModel{
+		// Renting takes "type.variant"; the API reports only the variant part.
+		Name:     types.StringValue(t.Name + "." + v.Name),
+		CpuCount: types.Int64Value(int64(v.CpuCount)),
+		// Gone from the API, which reported it equal to cpu_count.
+		LogicalCpuCount: types.Int64Value(int64(v.CpuCount)),
+		GpuCount:        types.Int64Value(0),
+		Vram:            types.Int64Value(0),
+		CostPerHour:     types.Float64Value(float64(t.CostPerHour) * float64(v.PriceFraction.Numerator) / float64(v.PriceFraction.Denominator)),
+	}
+
+	disk, err := parseSize(v.Disk)
+	if err != nil {
+		return n, err
+	}
+	n.Disk = types.Int64Value(disk)
+
+	dram, err := parseSize(v.Dram)
+	if err != nil {
+		return n, err
+	}
+	n.DRAM = types.Int64Value(dram)
+
+	if v.Gpu != nil {
+		// The union has no discriminator: a mismatched variant decodes to zero values.
+		var vram string
+		if whole, err := v.Gpu.AsVariantGpu0(); err == nil && whole.Whole.Count > 0 {
+			n.GpuCount = types.Int64Value(int64(whole.Whole.Count))
+			vram = whole.Whole.Vram
+		} else if mig, err := v.Gpu.AsVariantGpu1(); err == nil {
+			n.MigProfile = types.StringValue(mig.MigSlice.Profile)
+			vram = mig.MigSlice.Vram
+		}
+		size, err := parseSize(vram)
+		if err != nil {
+			return n, err
+		}
+		n.Vram = types.Int64Value(size)
+	}
+
+	if t.Availability != nil {
+		for _, site := range *t.Availability {
+			for _, sv := range site.Variants {
+				if sv.Name == v.Name {
+					n.Datacenters = append(n.Datacenters, instanceTypeVariantDatacenterModel{
+						Name:      types.StringValue(site.Site),
+						Count:     types.Int64Value(int64(sv.Nodes)),
+						PublicIps: types.BoolValue(site.PublicIps),
+					})
+				}
+			}
+		}
+	}
+
+	return n, nil
+}
+
+// parseSize converts an API size such as "128GiB" to bytes.
+func parseSize(s string) (int64, error) {
+	var n int64
+	var unit string
+	if _, err := fmt.Sscanf(s, "%d%s", &n, &unit); err != nil {
+		return 0, fmt.Errorf("invalid size %q: %w", s, err)
+	}
+	shift, ok := map[string]int{"B": 0, "KiB": 10, "MiB": 20, "GiB": 30, "TiB": 40}[unit]
+	if !ok {
+		return 0, fmt.Errorf("invalid size %q: unknown unit", s)
+	}
+	return n << shift, nil
 }

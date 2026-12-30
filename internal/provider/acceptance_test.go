@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -48,20 +49,23 @@ func findCheapestAvailableInstance(t *testing.T) cheapestInstance {
 	best := cheapestInstance{costPerHour: math.MaxFloat64}
 
 	for _, it := range resp.Data.InstanceTypes {
+		if it.Availability == nil {
+			continue
+		}
 		for _, v := range it.Variants {
-			if v.AvailableNodes <= 0 || v.CostPerHour <= 0 || v.GpuCount == nil || *v.GpuCount <= 0 {
+			cost := float64(it.CostPerHour) * float64(v.PriceFraction.Numerator) / float64(v.PriceFraction.Denominator)
+			if v.Gpu == nil || cost <= 0 || cost >= best.costPerHour {
 				continue
 			}
-			if v.CostPerHour >= best.costPerHour {
-				continue
-			}
-			// Find a datacenter with availability for this variant.
-			for dc, count := range v.AvailableNodesPerDc {
-				if count > 0 {
+			// Find a site with a free node for this variant.
+			for _, site := range *it.Availability {
+				if slices.ContainsFunc(site.Variants, func(sv cloudriftapi.InstanceVariantAvailability) bool {
+					return sv.Name == v.Name && sv.AvailableNodes > 0
+				}) {
 					best = cheapestInstance{
-						variantName: v.Name,
-						datacenter:  dc,
-						costPerHour: v.CostPerHour,
+						variantName: it.Name + "." + v.Name,
+						datacenter:  site.Site,
+						costPerHour: cost,
 					}
 					break
 				}
@@ -73,7 +77,7 @@ func findCheapestAvailableInstance(t *testing.T) cheapestInstance {
 		t.Fatal("no available instance types found")
 	}
 
-	t.Logf("cheapest available instance: %s in %s ($%.4f/hr)", best.variantName, best.datacenter, best.costPerHour)
+	t.Logf("cheapest available instance: %s in %s (%.2f cents/hr)", best.variantName, best.datacenter, best.costPerHour)
 	return best
 }
 

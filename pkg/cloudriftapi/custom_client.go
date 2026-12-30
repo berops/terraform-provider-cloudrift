@@ -199,7 +199,8 @@ func (c *HttpClient) Auth() error {
 }
 
 func (c *HttpClient) ListRecipes() (*ListRecipesResponseProto, error) {
-	req, err := NewListRecipesRequest(c.HostURL)
+	// The body is optional; without one the full catalog comes back.
+	req, err := NewListRecipesRequestWithBody(c.HostURL, "application/json", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +265,7 @@ func DoRequestWithApiToken[Parsed any](c *HttpClient, req *http.Request, parse f
 	return parse(resp)
 }
 
-func (c *HttpClient) AddSSHKey(name, publicKey string) (*GenerateSshKeyResponseProto, error) {
+func (c *HttpClient) AddSSHKey(name, publicKey string) (*AddSshKeyResponseProto, error) {
 	body, err := marshalVersionedRequest(c.ProtoVersion, struct {
 		Name      string  `json:"name"`
 		PublicKey *string `json:"public_key"`
@@ -287,7 +288,11 @@ func (c *HttpClient) AddSSHKey(name, publicKey string) (*GenerateSshKeyResponseP
 			"adding ssh-key failed, expected response with code 201 which was not returned, but no error occurred with the request itself, most likely the API changed, or the response has a missing 'Content-Type' for json",
 		)
 	}
-	return resp.JSON201, nil
+	key, err := resp.JSON201.AsAddSshKeyResponseProto()
+	if err != nil {
+		return nil, err
+	}
+	return &key, nil
 }
 
 func (c *HttpClient) DeleteSSHKey(id string) error {
@@ -300,7 +305,7 @@ func (c *HttpClient) DeleteSSHKey(id string) error {
 	return wrapSSHKeyAuthError(err)
 }
 
-func (c *HttpClient) ListSSHKeys() ([]SshKey, error) {
+func (c *HttpClient) ListSSHKeys() ([]SshKeyV045, error) {
 	req, err := NewListSshKeysRequest(c.HostURL)
 	if err != nil {
 		return nil, err
@@ -386,7 +391,7 @@ func (c *HttpClient) RentPublicInstanceVM(recipe, datacenter, instance, commands
 	// go straight through without a catalog lookup, and are not lowercased
 	// since URL paths are case-sensitive.
 	if isImageURL(recipe) {
-		vmConfig.VirtualMachine.ImageUrl = recipe
+		vmConfig.VirtualMachine.ImageUrl = &recipe
 	} else {
 		recipe = strings.ToLower(recipe)
 		details, err := c.findVMRecipe(recipe)
@@ -394,7 +399,7 @@ func (c *HttpClient) RentPublicInstanceVM(recipe, datacenter, instance, commands
 			return nil, fmt.Errorf("failed to find the requested recipe %s: %w", recipe, err)
 		}
 		vmConfig.VirtualMachine.CloudinitUrl = &details.VirtualMachine.CloudinitUrl
-		vmConfig.VirtualMachine.ImageUrl = details.VirtualMachine.ImageUrl
+		vmConfig.VirtualMachine.ImageUrl = &details.VirtualMachine.ImageUrl
 	}
 
 	var keySelector InstanceSshKeySelector
@@ -420,7 +425,7 @@ func (c *HttpClient) RentPublicInstanceVM(recipe, datacenter, instance, commands
 	}
 
 	var nodeSelector NodeSelector0
-	nodeSelector.ByInstanceTypeAndLocation.Datacenters = &[]string{datacenter}
+	nodeSelector.ByInstanceTypeAndLocation.Sites = &[]string{datacenter}
 	nodeSelector.ByInstanceTypeAndLocation.InstanceType = instance
 
 	var instanceSelector NodeSelector
@@ -428,9 +433,15 @@ func (c *HttpClient) RentPublicInstanceVM(recipe, datacenter, instance, commands
 		return nil, err
 	}
 
+	// Auto takes a free public address, as with_public_ip did before API v070.
+	var network RentalNetwork
+	if err := network.FromRentalNetwork1(Auto); err != nil {
+		return nil, err
+	}
+
 	var reqData RentInstanceRequestProto
 	reqData.Data.Selector = instanceSelector
-	reqData.Data.WithPublicIp = true
+	reqData.Data.Network = network
 	reqData.Data.Config = instanceConfiguration
 	if name != "" {
 		reqData.Data.Name = &name
@@ -619,14 +630,16 @@ func wrapSSHKeyAuthError(err error) error {
 }
 
 func (c *HttpClient) ListInstanceTypes() (*ListInstanceTypesResponseProto, error) {
+	// A Marketplace selector without filters lists every type on offer.
 	var all InstanceTypeSelector
-	if err := all.FromInstanceTypeSelector0(InstanceTypeSelector0All); err != nil {
+	if err := all.FromInstanceTypeSelector0(InstanceTypeSelector0{}); err != nil {
 		return nil, err
 	}
 
 	body, err := marshalVersionedRequest(c.ProtoVersion, struct {
-		Selector *InstanceTypeSelector `json:"selector,omitempty"`
-	}{Selector: &all})
+		Selector         *InstanceTypeSelector `json:"selector,omitempty"`
+		WithAvailability bool                  `json:"with_availability"`
+	}{Selector: &all, WithAvailability: true})
 	if err != nil {
 		return nil, err
 	}

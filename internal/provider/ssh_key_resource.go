@@ -142,7 +142,7 @@ func (r *sshKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	var matched *cloudriftapi.SshKey
+	var matched *cloudriftapi.SshKeyV045
 	for _, k := range keys {
 		if k.Id == state.ID.ValueString() {
 			matched = &k
